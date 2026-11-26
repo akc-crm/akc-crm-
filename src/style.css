@@ -1238,3 +1238,7 @@ header>div:last-child button,.primary{font-weight:800!important}.reset-password-
 
 /* PT can create a card from the always-visible list header. */
 .list-head .pt-add-card{margin-left:auto;width:auto!important;min-height:0!important;white-space:nowrap;font-size:12px!important;padding:7px 10px!important;color:#1d4ed8!important;background:#eef2ff!important;border-color:#bfdbfe!important}
+
+/* STT belongs to the filtered display, not the stored customer record. */
+.lead-data-panel .table .lead-stt{min-width:56px!important;width:56px!important;white-space:nowrap!important;text-align:center!important;font-variant-numeric:tabular-nums}
+.lead-data-panel .table td:nth-child(2),.lead-data-panel .table th:nth-child(2){min-width:180px!important;white-space:normal!important}
