@@ -7,6 +7,7 @@ import SalesAppointments from'./SalesAppointments';
 import{interpretTrainingPlanResponse}from'./trainingPlanResponse';
 import{isPersonalLeadRole}from'./leadPermissions';
 import{showBranchesForProfile,findShowBranchByKiotId,selectShowKiotBranch,validatedShowBranch,changeShowPt}from'./showBranchMapping';
+import{orderPtShowQuery,sortPtShowsNewestFirst,upsertPtShowNewestFirst}from'./ptShowOrdering';
 import'./style.css';
 const STATUSES=['Lead mới','Đã gọi','Đặt lịch','T1','Đã mua gói','Mất lead'];
 const SOURCES=['MKT','FB Tổng','Page cơ sở','Vãng lai','Tự kiếm','Khách cũ','Khách giới thiệu','Hotline tổng','Website'];
@@ -66,6 +67,7 @@ function App(){
  const[session,setSession]=useState(null),[isRecovery,setIsRecovery]=useState(false),[profile,setProfile]=useState(null),[branches,setBranches]=useState([]),[users,setUsers]=useState([]),[leads,setLeads]=useState([]),[tasks,setTasks]=useState([]),[ptShows,setPtShows]=useState([]),[boards,setBoards]=useState([]),[boardLists,setBoardLists]=useState([]),[boardCards,setBoardCards]=useState([]),[cardChecks,setCardChecks]=useState([]),[cardComments,setCardComments]=useState([]),[selectedBoard,setSelectedBoard]=useState(''),[page,setPage]=useState('Tổng quan'),[modal,setModal]=useState(null),[taskModal,setTaskModal]=useState(null),[boardModal,setBoardModal]=useState(null),[cardModal,setCardModal]=useState(null),[calendarModal,setCalendarModal]=useState(null),[passwordModal,setPasswordModal]=useState(null),[loading,setLoading]=useState(true);
  const dragCard=useRef(null);
  const boardLoadVersion=useRef(0);
+ const ptShowLoadVersion=useRef(0);
  const[userMenu,setUserMenu]=useState(false);
  const fileInputRef=useRef(null);
  const[filter,setFilter]=useState({branch_id:'',source:'',owner_id:'',date_from:'',date_to:'',q:''}),[loadError,setLoadError]=useState('');
@@ -93,7 +95,8 @@ function App(){
     const{data:ts,error:tasksError}=await supabase.from('operation_tasks').select(OPERATION_TASK_FIELDS).order('created_at',{ascending:false}).limit(500);
     if(tasksError)throw tasksError;
     setTasks(ts||[]);
-    let sq=supabase.from('pt_checklists').select(PT_SHOW_FIELDS).eq('item_type','teaching_show').order('show_date',{ascending:false}).order('start_time',{ascending:false}).limit(500);
+    const showRequestId=++ptShowLoadVersion.current;
+    let sq=orderPtShowQuery(supabase.from('pt_checklists').select(PT_SHOW_FIELDS).eq('item_type','teaching_show')).limit(500);
     if(p?.role==='pt')sq=sq.eq('pt_id',p.id);
     if(p?.role==='manager'){
      const mBranches=[p.branch_id,...(p.extra_branch_ids||[])].filter(Boolean);
@@ -102,7 +105,7 @@ function App(){
     }
     const{data:ps,error:showsError}=await sq;
     if(showsError)throw showsError;
-    setPtShows(ps||[]);
+    if(showRequestId===ptShowLoadVersion.current)setPtShows(sortPtShowsNewestFirst(ps||[]));
    }
   }catch(error){
    console.error('Không tải được dữ liệu CRM:',error);
@@ -112,7 +115,8 @@ function App(){
   }
  }
  async function reloadPtShows(){
-  let sq=supabase.from('pt_checklists').select(PT_SHOW_FIELDS).eq('item_type','teaching_show').order('show_date',{ascending:false}).order('start_time',{ascending:false}).limit(500);
+  const showRequestId=++ptShowLoadVersion.current;
+  let sq=orderPtShowQuery(supabase.from('pt_checklists').select(PT_SHOW_FIELDS).eq('item_type','teaching_show')).limit(500);
   if(profile?.role==='pt')sq=sq.eq('pt_id',profile.id);
   if(profile?.role==='manager'){
    const mb=[profile.branch_id,...(profile.extra_branch_ids||[])].filter(Boolean);
@@ -120,8 +124,9 @@ function App(){
    if(mb.length===1)sq=sq.eq('branch_id',mb[0]);else sq=sq.in('branch_id',mb);
   }
   const{data,error}=await sq;
+  if(showRequestId!==ptShowLoadVersion.current)return;
   if(error){console.error('Không đồng bộ được danh sách Show:',error);return}
-  setPtShows(data||[]);
+  setPtShows(sortPtShowsNewestFirst(data||[]));
  }
  async function loadBoard(boardIdOverride,branchFilter){
   const requestId=++boardLoadVersion.current;
@@ -309,8 +314,8 @@ function App(){
   const{data:saved,error}=await q;if(error)return alert(error.message);setModal(null);
   // Optimistic update: hiển thị ngay lập tức không chờ realtime
   if(saved){
-   if(isNew)setPtShows(prev=>[saved,...prev]);
-   else setPtShows(prev=>prev.map(s=>s.id===saved.id?saved:s));
+   ++ptShowLoadVersion.current;
+   setPtShows(prev=>upsertPtShowNewestFirst(prev,saved));
   }
   // Reload ở nền để đồng bộ với DB
   reloadPtShows()
@@ -402,7 +407,7 @@ function TeachingShows({shows,branches,users,profile,edit,complete,approve,rejec
  const canEdit=s=>isAdmin||(isManager&&canSee(s))||(isPT&&s.pt_id===profile.id&&['draft','registered','rejected'].includes(s.show_status||'registered'));
  const canComplete=s=>['draft','registered'].includes(s.show_status||'registered')&&(isAdmin||(isManager&&canSee(s))||(isPT&&s.pt_id===profile.id));
  const canApprove=s=>isApprover&&canSee(s)&&s.show_status==='completed_pending_approval';
- const list=shows.filter(canSee);
+ const list=sortPtShowsNewestFirst(shows.filter(canSee));
  const title=isPT?'Show PT của tôi':isManager?'Show PT cơ sở':'Checklist Show PT / Duyệt hóa đơn';
  return <section className='panel pt-show-panel'><div className='chart-head'><div><h3>{title}</h3><p>{isPT?'PT chỉ thấy show của chính mình và bấm hoàn thành để gửi quản lý duyệt.':'Luồng: PT đăng ký show → PT bấm hoàn thành → Quản lý duyệt → n8n/Telegram/Kiot tạo hóa đơn.'}</p></div></div><div className='table pt-show-table'><table><thead><tr><th>KH / PT</th><th>Ngày giờ</th><th>Cơ sở</th><th>Gói dịch vụ</th><th>Giá</th><th>Trạng thái</th>{isApprover&&<th>Kiot</th>}<th>Thao tác</th></tr></thead><tbody>{list.map(s=><tr key={s.id}><td><b>{s.customer_name||s.title}</b><br/><small>Show: {s.show_crm_code||s.id}</small><br/><small>PT: {s.pt_name||uname(users,s.pt_id)}</small></td><td>{s.show_date||''}<br/><small>{s.start_time||''} - {s.end_time||''}</small></td><td>{s.branch_name||bname(branches,s.branch_id)}</td><td>{s.service_product_name||''}</td><td>{money(s.price)}</td><td><span className={'show-status '+String(s.show_status||'draft')}>{statusLabel[s.show_status]||s.show_status}</span>{s.reject_reason&&<small>{s.reject_reason}</small>}</td>{isApprover&&<td>{s.kiot_invoice_code?<b>{s.kiot_invoice_code}</b>:<small>Chưa tạo</small>}</td>}<td><div className='show-actions'>{canEdit(s)&&<button onClick={()=>edit({...s,type:'teaching_show'})}>Sửa</button>}{canComplete(s)&&<button className='primary' onClick={()=>complete(s.id)}>Hoàn thành</button>}{canApprove(s)&&<><button className='primary' onClick={()=>approve(s.id)}>Duyệt</button><button className='danger' onClick={()=>reject(s.id)}>Từ chối</button></>}{isApprover&&canSee(s)&&s.show_status==='approved'&&<button onClick={()=>markInvoice(s)}>Lưu mã HĐ</button>}{isAdmin&&<button className='danger' onClick={()=>deleteShow(s.id)}>Xóa</button>}{!canEdit(s)&&!canComplete(s)&&!canApprove(s)&&!(isApprover&&s.show_status==='approved')&&!isAdmin&&<small>Chỉ xem</small>}</div></td></tr>)}{!list.length&&<tr><td colSpan={isApprover?'8':'7'}>Chưa có show PT. Bấm “Đăng ký show” để tạo checklist/hồ sơ chờ duyệt.</td></tr>}</tbody></table></div></section>
 }
